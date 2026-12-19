@@ -1,63 +1,8 @@
 {
   "version": 2,
-  "updatedAt": 1797717766370,
-  "tasks": [
-    {
-      "id": "test_task_1",
-      "title": "Проверка отчёта",
-      "createdAt": 1797717766370,
-      "updatedAt": 1797717766370,
-      "deleted": false,
-      "repeat": null,
-      "date": null,
-      "done": false,
-      "doneAt": null,
-      "doneDate": null,
-      "steps": []
-    },
-    {
-      "id": "test_task_2",
-      "title": "Проверка отмены",
-      "createdAt": 1797717766370,
-      "updatedAt": 1797717766370,
-      "deleted": false,
-      "repeat": {
-        "type": "daily"
-      },
-      "date": null,
-      "done": false,
-      "doneAt": null,
-      "doneDate": null,
-      "steps": []
-    }
-  ],
-  "marks": [
-    {
-      "id": "test_task_2||2026-12-20",
-      "taskId": "test_task_2",
-      "stepId": null,
-      "date": "2026-12-20",
-      "status": "skipped",
-      "source": "manual",
-      "createdAt": 1797717766370,
-      "updatedAt": 1797717766370,
-      "deleted": false
-    }
-  ],
-  "logs": [
-    {
-      "id": "test_log_1",
-      "taskId": "test_task_1",
-      "stepId": null,
-      "date": "2026-12-20",
-      "start": 1797771000000,
-      "end": 1797772440000,
-      "startLocal": "18:30",
-      "endLocal": "18:54",
-      "duration": 1440000,
-      "createdAt": 1797717766370,
-      "updatedAt": 1797717766370
-    }
-  ],
+  "updatedAt": 1797717811979,
+  "tasks": [],
+  "marks": [],
+  "logs": [],
   "timers": []
 }
