@@ -262,6 +262,19 @@ input[type="date"].inline-input { min-width: 0; }
 .input:focus { border-color: var(--accent); }
 .form-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .link-block { padding: 10px 0; border-top: 1px solid var(--separator); }
+.oauth-login-row { display: flex; padding: 10px 0 2px; }
+.oauth-code { margin: 18px 0 4px; text-align: center; font-size: 34px; font-weight: 700; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
+.oauth-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 8px; }
+.oauth-actions .btn-primary { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.oauth-steps { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 4px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.oauth-steps a, .oauth-steps code { color: var(--accent); text-decoration: none; word-break: break-all; font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 13px; }
+.oauth-steps b { color: var(--text); font-weight: 600; letter-spacing: 0.06em; }
+.oauth-wait { padding: 26px 0; text-align: center; color: var(--muted); font-size: 15px; }
+.oauth-error { margin: 14px 0 4px; color: var(--danger); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.manual-token { margin-top: 14px; }
+.manual-token summary { padding: 6px 0; color: var(--accent); font-size: 15px; cursor: pointer; }
+.manual-token[open] summary { margin-bottom: 4px; }
+.manual-token .field-label { margin-top: 4px; }
 .link-label { margin-bottom: 3px; color: var(--muted); font-size: 12px; }
 .link-url { display: block; margin-bottom: 3px; color: var(--text); font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 11.5px; line-height: 1.45; word-break: break-all; }
 

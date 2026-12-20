@@ -9,11 +9,12 @@ import {
   matchesRepeat, occurrencesForDate, overdueOccurrences, itemTypicalMs,
   scheduleSummary, nextDateForRepeat, buildReportText
 } from './core.js';
-import { REPO, pullRemote, pushRemote } from './github.js';
+import { REPO, pullRemote, pushRemote, OAUTH_CLIENT_ID, oauthStartDevice, oauthPollToken } from './github.js';
 
 const DATA_KEY = 'tt.data.v2';
 const TOKEN_KEY = 'tt.token.v2';
 const LAST_SYNC_KEY = 'tt.lastSync.v2';
+const CLIENT_KEY = 'tt.oauth.clientId.v1';
 
 const ICONS = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke="none"/></svg>',
@@ -56,7 +57,7 @@ let syncStatus = {
   state: token ? 'idle' : 'local',
   text: token
     ? (lastSync ? 'Синхронизировано ' + formatTimeLocal(lastSync) : 'Ожидает синхронизации')
-    : 'Токен не задан — данные только на этом устройстве'
+    : 'GitHub не подключён — данные только на этом устройстве'
 };
 
 let activeTab = 'today';
@@ -69,6 +70,10 @@ let sheetState = null;
 let syncing = false;
 let syncAgain = false;
 let pushTimer = null;
+
+let oauthSession = null;
+let oauthTimer = null;
+let oauthPolling = false;
 
 function saveLocal() {
   try { localStorage.setItem(DATA_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
@@ -888,20 +893,176 @@ function aiSheetHtml(date) {
 
 function settingsSheetHtml() {
   const statusText = syncStatus.text;
-  return '<div class="sheet-grabber"></div>' + sheetHead('Настройки') +
-    `<div class="form-row"><label>Синхронизация</label><span class="value" id="syncLabel">${escapeHtml(statusText)}</span></div>` +
-    `<form id="tokenForm" class="token-form" autocomplete="off">
-      <label class="field-label" for="tokenInput">GitHub token${token ? ' (сохранён)' : ''}</label>
-      <input class="input" id="tokenInput" type="password" placeholder="${token ? 'Вставь новый токен, чтобы заменить' : 'github_pat_…'}" autocomplete="off" spellcheck="false">
-      <div class="form-actions"><button class="btn-primary" type="submit">Сохранить и синхронизировать</button></div>
-    </form>` +
-    (token ? '<div class="sheet-status"><button class="text-btn" type="button" data-action="sync-now">Синхронизировать сейчас</button><button class="text-btn danger" type="button" data-action="forget-token">Забыть токен</button></div>' : '') +
-    '<div class="hint">Нужен fine-grained token только для репозитория <a href="https://github.com/No-time-to-sleep/time-tracker" target="_blank" rel="noopener">No-time-to-sleep/time-tracker</a> с правом Contents: Read and write. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Создать токен</a>. Токен хранится только в этом браузере.</div>' +
+  let authHtml = '';
+  if (token) {
+    authHtml = `<div class="form-row"><label>GitHub</label><span class="value" id="syncLabel">${escapeHtml(statusText)}</span></div>` +
+      '<div class="sheet-status"><button class="text-btn" type="button" data-action="sync-now">Синхронизировать сейчас</button><button class="text-btn danger" type="button" data-action="forget-token">Выйти из GitHub</button></div>' +
+      '<div class="hint">Вход выполнен, токен хранится только в этом браузере. Отозвать доступ можно в GitHub → Settings → Applications → Authorized OAuth Apps.</div>';
+  } else {
+    authHtml = `<div class="form-row"><label>Синхронизация</label><span class="value" id="syncLabel">${escapeHtml(statusText)}</span></div>` +
+      '<div class="oauth-login-row"><button class="btn-primary" type="button" data-action="oauth-login">Войти через GitHub</button></div>' +
+      '<div class="hint">Откроется страница GitHub с кодом подтверждения. OAuth-доступ нужен только для записи в репозиторий трекера (scope public_repo).</div>' +
+      '<details class="manual-token"><summary>Вставить токен вручную</summary>' +
+      '<form id="tokenForm" class="token-form" autocomplete="off">' +
+      '<label class="field-label" for="tokenInput">GitHub token</label>' +
+      '<input class="input" id="tokenInput" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false">' +
+      '<div class="form-actions"><button class="btn-primary" type="submit">Сохранить и синхронизировать</button></div>' +
+      '</form></details>';
+  }
+  return '<div class="sheet-grabber"></div>' + sheetHead('Настройки') + authHtml +
     '<div class="divider"></div>' +
     '<div class="section-title">Ссылки для ИИ</div>' +
     aiLinksHtml(localDateStr()) +
     '<div class="divider"></div>' +
     '<div class="hint">Данные: <a href="https://github.com/No-time-to-sleep/time-tracker" target="_blank" rel="noopener">github.com/No-time-to-sleep/time-tracker</a> (публичный репозиторий).</div>';
+}
+
+function oauthClientSheetHtml() {
+  return '<div class="sheet-grabber"></div>' + sheetHead('Вход через GitHub', { rightLabel: 'Отмена' }) +
+    '<p class="hint-block">Для входа по кнопке нужно один раз создать OAuth-приложение GitHub и вставить сюда его Client ID. Client ID не секретный.</p>' +
+    '<div class="oauth-steps">' +
+    '<div>1. Открой <a href="https://github.com/settings/applications/new" target="_blank" rel="noopener">github.com/settings/applications/new</a> под аккаунтом No-time-to-sleep.</div>' +
+    '<div>2. Application name: «Дела». Homepage URL и Authorization callback URL: <code>https://no-time-to-sleep.github.io/time-tracker/</code>.</div>' +
+    '<div>3. Поставь галочку Enable Device Flow и нажми Register application.</div>' +
+    '<div>4. Скопируй Client ID и вставь сюда.</div>' +
+    '</div>' +
+    '<form id="oauthClientForm" class="token-form" autocomplete="off">' +
+    '<label class="field-label" for="oauthClientInput">Client ID</label>' +
+    '<input class="input" id="oauthClientInput" type="text" placeholder="Ov23li… или Iv1…" autocomplete="off" spellcheck="false">' +
+    '<div class="form-actions"><button class="btn-primary" type="submit">Продолжить</button></div>' +
+    '</form>';
+}
+
+function oauthSheetHtml() {
+  const s = oauthSession || { stage: 'starting' };
+  let body = '';
+  if (s.stage === 'starting') {
+    body = '<div class="oauth-wait">Запрашиваю код у GitHub…</div>';
+  } else if (s.stage === 'waiting') {
+    body = `<div class="oauth-code" id="oauthCode">${escapeHtml(s.userCode)}</div>` +
+      '<div class="oauth-actions"><a class="btn-primary" href="' + escapeHtml(s.verificationUri) + '" target="_blank" rel="noopener">Открыть GitHub</a>' +
+      `<button class="text-btn" type="button" data-action="copy" data-copy="${escapeHtml(s.userCode)}" data-copy-toast="Код скопирован">Скопировать код</button></div>` +
+      '<div class="oauth-steps">' +
+      '<div>1. Нажми «Открыть GitHub» — откроется github.com/login/device.</div>' +
+      `<div>2. Введи код <b>${escapeHtml(s.userCode)}</b> и нажми Continue.</div>` +
+      '<div>3. Разреши доступ приложению «Дела». Это окно обновится само.</div>' +
+      '</div>' +
+      '<div class="hint" id="oauthTransient">Ждём подтверждения…</div>';
+  } else if (s.stage === 'error') {
+    body = `<div class="oauth-error">${escapeHtml(s.error || 'Не удалось войти')}</div>` +
+      '<div class="oauth-actions"><button class="btn-primary" type="button" data-action="oauth-retry">Попробовать снова</button>' +
+      (OAUTH_CLIENT_ID ? '' : '<button class="text-btn" type="button" data-action="oauth-change-client">Изменить Client ID</button>') +
+      '<button class="text-btn" type="button" data-action="close-sheet">Закрыть</button></div>';
+  }
+  return '<div class="sheet-grabber"></div>' + sheetHead('Вход через GitHub', { rightLabel: 'Отмена' }) + body;
+}
+
+function effectiveClientId() {
+  if (OAUTH_CLIENT_ID) return OAUTH_CLIENT_ID;
+  try { return (localStorage.getItem(CLIENT_KEY) || '').trim(); } catch (e) { return ''; }
+}
+function saveClientId(id) {
+  try { localStorage.setItem(CLIENT_KEY, id); } catch (e) { /* ignore */ }
+}
+function stopOAuthPolling() {
+  clearTimeout(oauthTimer);
+  oauthTimer = null;
+  oauthPolling = false;
+}
+function beginOAuth() {
+  const clientId = effectiveClientId();
+  if (!clientId) {
+    openSheet({ type: 'oauth-client' });
+    setTimeout(() => { const i = document.getElementById('oauthClientInput'); if (i) i.focus(); }, 60);
+    return;
+  }
+  startOAuthFlow(clientId);
+}
+async function startOAuthFlow(clientId) {
+  stopOAuthPolling();
+  oauthSession = { stage: 'starting', clientId };
+  if (sheetState && sheetState.type === 'oauth') renderSheet(); else openSheet({ type: 'oauth' });
+  try {
+    const data = await oauthStartDevice(clientId);
+    oauthSession = {
+      stage: 'waiting', clientId,
+      deviceCode: data.device_code,
+      userCode: data.user_code,
+      verificationUri: data.verification_uri,
+      interval: Math.max(5, data.interval || 5),
+      expiresAt: Date.now() + (data.expires_in || 900) * 1000
+    };
+    if (sheetState && sheetState.type === 'oauth') renderSheet();
+    copyToClipboard(data.user_code).then((ok) => { if (ok) toast('Код скопирован'); });
+    scheduleOAuthPoll();
+  } catch (e) {
+    oauthSession = { stage: 'error', clientId, error: e && e.message ? e.message : 'Не удалось начать вход' };
+    if (sheetState && sheetState.type === 'oauth') renderSheet();
+  }
+}
+function scheduleOAuthPoll(seconds) {
+  clearTimeout(oauthTimer);
+  if (!oauthSession || oauthSession.stage !== 'waiting') return;
+  const delay = (seconds != null ? seconds : oauthSession.interval) * 1000;
+  oauthTimer = setTimeout(pollOAuth, delay);
+}
+async function pollOAuth() {
+  if (!oauthSession || oauthSession.stage !== 'waiting' || oauthPolling) return;
+  if (Date.now() > oauthSession.expiresAt) {
+    oauthSession.stage = 'error';
+    oauthSession.error = 'Код устарел. Нажми «Попробовать снова».';
+    if (sheetState && sheetState.type === 'oauth') renderSheet();
+    return;
+  }
+  oauthPolling = true;
+  try {
+    const res = await oauthPollToken(oauthSession.clientId, oauthSession.deviceCode);
+    const data = res && res.data ? res.data : {};
+    if (data.access_token) {
+      oauthPolling = false;
+      stopOAuthPolling();
+      token = data.access_token;
+      try { localStorage.setItem(TOKEN_KEY, token); } catch (e) { /* ignore */ }
+      oauthSession = null;
+      syncStatus = { state: 'saving', text: 'Синхронизация…' };
+      if (sheetState && sheetState.type === 'oauth') { sheetState = { type: 'settings' }; renderSheet(); }
+      toast('GitHub подключён');
+      syncNow(false);
+      return;
+    }
+    if (data.error === 'authorization_pending') {
+      // пользователь ещё не подтвердил — ждём дальше с тем же интервалом
+    } else if (data.error === 'slow_down') {
+      oauthSession.interval = Math.min(60, (oauthSession.interval || 5) + 5);
+    } else if (data.error === 'expired_token') {
+      oauthSession.stage = 'error';
+      oauthSession.error = 'Код устарел. Нажми «Попробовать снова».';
+      oauthPolling = false;
+      if (sheetState && sheetState.type === 'oauth') renderSheet();
+      return;
+    } else if (data.error === 'access_denied') {
+      oauthSession.stage = 'error';
+      oauthSession.error = 'Доступ отклонён на GitHub.';
+      oauthPolling = false;
+      if (sheetState && sheetState.type === 'oauth') renderSheet();
+      return;
+    } else if (data.error) {
+      oauthSession.stage = 'error';
+      oauthSession.error = data.error_description || data.error;
+      oauthPolling = false;
+      if (sheetState && sheetState.type === 'oauth') renderSheet();
+      return;
+    }
+    oauthPolling = false;
+    scheduleOAuthPoll();
+  } catch (e) {
+    oauthPolling = false;
+    if (oauthSession && oauthSession.stage === 'waiting') {
+      const el = document.getElementById('oauthTransient');
+      if (el) el.textContent = 'Нет связи, пробую ещё раз…';
+      scheduleOAuthPoll(Math.min(30, (oauthSession.interval || 5) + 5));
+    }
+  }
 }
 
 function renderSheet() {
@@ -925,6 +1086,10 @@ function renderSheet() {
     html = settingsSheetHtml();
   } else if (sheetState.type === 'ai') {
     html = aiSheetHtml(sheetState.date || localDateStr());
+  } else if (sheetState.type === 'oauth') {
+    html = oauthSheetHtml();
+  } else if (sheetState.type === 'oauth-client') {
+    html = oauthClientSheetHtml();
   }
   sheet.innerHTML = html;
 }
@@ -946,6 +1111,8 @@ function openSheet(s) {
   $('#sheet').scrollTop = 0;
 }
 function closeSheet() {
+  stopOAuthPolling();
+  oauthSession = null;
   sheetState = null;
   const wrap = $('#sheetWrap');
   if (wrap) wrap.hidden = true;
@@ -1324,7 +1491,19 @@ function onSheetClick(e) {
   }
   if (action === 'copy') {
     const text = el.dataset.copy || '';
-    copyToClipboard(text).then((ok) => toast(ok ? 'Ссылка скопирована' : 'Не удалось скопировать'));
+    const okText = el.dataset.copyToast || 'Ссылка скопирована';
+    copyToClipboard(text).then((ok) => toast(ok ? okText : 'Не удалось скопировать'));
+    return;
+  }
+  if (action === 'oauth-login') { beginOAuth(); return; }
+  if (action === 'oauth-retry') {
+    if (oauthSession && oauthSession.clientId) startOAuthFlow(oauthSession.clientId);
+    else beginOAuth();
+    return;
+  }
+  if (action === 'oauth-change-client') {
+    openSheet({ type: 'oauth-client' });
+    setTimeout(() => { const i = document.getElementById('oauthClientInput'); if (i) i.focus(); }, 60);
     return;
   }
   if (action === 'delete-task') { confirmTwice(el, 'delete-task', deleteTaskFromSheet); return; }
@@ -1338,9 +1517,9 @@ function onSheetClick(e) {
   if (action === 'forget-token') {
     token = '';
     try { localStorage.removeItem(TOKEN_KEY); } catch (err) { /* ignore */ }
-    syncStatus = { state: 'local', text: 'Токен не задан — данные только на этом устройстве' };
+    syncStatus = { state: 'local', text: 'GitHub не подключён — данные только на этом устройстве' };
     refreshSheet();
-    toast('Токен удалён');
+    toast('Вы вышли из GitHub');
     return;
   }
 }
@@ -1378,6 +1557,15 @@ function onSheetSubmit(e) {
   if (e.target.id === 'newTaskForm') { e.preventDefault(); createFromNewForm(); return; }
   if (e.target.id === 'addStepForm') { e.preventDefault(); addStepFromForm(); return; }
   if (e.target.id === 'tokenForm') { e.preventDefault(); saveTokenFromForm(); return; }
+  if (e.target.id === 'oauthClientForm') {
+    e.preventDefault();
+    const inp = document.getElementById('oauthClientInput');
+    const id = inp ? inp.value.trim() : '';
+    if (!id) { if (inp) inp.focus(); return; }
+    saveClientId(id);
+    startOAuthFlow(id);
+    return;
+  }
 }
 
 function bindEvents() {
@@ -1415,6 +1603,14 @@ function bindEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && sheetState) closeSheet();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    updateElapsedLabels();
+    if (oauthSession && oauthSession.stage === 'waiting' && sheetState && sheetState.type === 'oauth' && !oauthPolling) {
+      clearTimeout(oauthTimer);
+      oauthTimer = setTimeout(pollOAuth, 400);
+    }
   });
 }
 

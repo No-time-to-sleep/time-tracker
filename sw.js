@@ -1,4 +1,4 @@
-const CACHE = 'dela-v2';
+const CACHE = 'dela-v3';
 const ASSETS = [
   './',
   './index.html',

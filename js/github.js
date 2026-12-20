@@ -13,6 +13,11 @@ export const REPO = {
 
 export const API_BASE = 'https://api.github.com';
 
+// Прокси для OAuth Device Flow (Cloudflare Worker): GitHub не отдаёт CORS браузеру.
+export const OAUTH_PROXY = 'https://dela-api.notimetosleep.pro';
+// Client ID OAuth-приложения GitHub (публичный, не секрет).
+export const OAUTH_CLIENT_ID = '';
+
 function b64EncodeUtf8(str) {
   const bytes = new TextEncoder().encode(str);
   let bin = '';
@@ -89,6 +94,38 @@ export async function pullRemote({ token, apiBase = API_BASE } = {}) {
   if (!res.ok) throw httpError(res, '');
   const parsed = typeof res.body === 'string' ? JSON.parse(res.body) : res.body;
   return { data: normalizeData(parsed), sha: null };
+}
+
+// ---------- OAuth Device Flow ----------
+
+export async function oauthStartDevice(clientId) {
+  const res = await fetchJson(OAUTH_PROXY + '/device/code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ client_id: clientId })
+  });
+  const data = res.body && typeof res.body === 'object' ? res.body : {};
+  if (!res.ok || data.error || !data.device_code) {
+    const msg = data.error_description || data.error || ('Сервис входа ответил ' + res.status);
+    throw new Error(msg);
+  }
+  return {
+    device_code: data.device_code,
+    user_code: data.user_code,
+    verification_uri: data.verification_uri || 'https://github.com/login/device',
+    expires_in: Number(data.expires_in) || 900,
+    interval: Number(data.interval) || 5
+  };
+}
+
+export async function oauthPollToken(clientId, deviceCode) {
+  const res = await fetchJson(OAUTH_PROXY + '/device/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ client_id: clientId, device_code: deviceCode })
+  });
+  const data = res.body && typeof res.body === 'object' ? res.body : {};
+  return { status: res.status, data };
 }
 
 // Читает свежий data.json, сливает с локальным и записывает, если есть изменения.
